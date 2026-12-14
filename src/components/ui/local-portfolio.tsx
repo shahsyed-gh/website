@@ -463,7 +463,7 @@ const LocalPortfolio: React.FC<LocalPortfolioProps> = ({
         </motion.nav>
 
         {/* Main Content */}
-        <main className="w-full px-6 pb-20">
+        <main className="w-full px-6 pb-20 overflow-x-clip">
           <div className="max-w-6xl mx-auto">
             {/* Hero Section */}
             <motion.div 

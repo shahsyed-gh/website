@@ -2,6 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const https = require('https');
 const http = require('http');
+const { detectAndResolveFacets } = require('./bluesky-richtext.cjs');
 
 // Upload image to Twitter
 async function uploadImageToTwitter(client, imageUrl) {
@@ -124,7 +125,9 @@ async function fetchUrlMetadata(url) {
 }
 
 // Upload image to Bluesky
-async function uploadImageToBluesky(agent, imageUrl) {
+async function uploadImageToBluesky(rpc, imageUrl) {
+  const { ok } = await import('@atcute/client');
+
   return new Promise((resolve, reject) => {
     const client = imageUrl.startsWith('https:') ? https : http;
     
@@ -141,11 +144,12 @@ async function uploadImageToBluesky(agent, imageUrl) {
           const buffer = Buffer.concat(chunks);
           const contentType = res.headers['content-type'] || 'image/jpeg';
           
-          const response = await agent.uploadBlob(buffer, {
-            encoding: contentType
-          });
-          
-          resolve(response.data.blob);
+          const data = await ok(rpc.post('com.atproto.repo.uploadBlob', {
+            input: buffer,
+            headers: { 'content-type': contentType }
+          }));
+
+          resolve(data.blob);
         } catch (error) {
           reject(error);
         }
@@ -161,7 +165,7 @@ async function uploadImageToBluesky(agent, imageUrl) {
 }
 
 // Create embed card for Bluesky
-async function createBlueskyEmbed(agent, url) {
+async function createBlueskyEmbed(rpc, url) {
   try {
     const metadata = await fetchUrlMetadata(url);
     
@@ -177,7 +181,7 @@ async function createBlueskyEmbed(agent, url) {
     // Add thumb if image is available
     if (metadata.image) {
       try {
-        const thumb = await uploadImageToBluesky(agent, metadata.image);
+        const thumb = await uploadImageToBluesky(rpc, metadata.image);
         embed.external.thumb = thumb;
       } catch (imageError) {
         console.warn('Failed to upload image, continuing without thumb:', imageError.message);
@@ -193,25 +197,27 @@ async function createBlueskyEmbed(agent, url) {
 
 // Bluesky API client
 async function postToBluesky(content) {
-  const { AtpAgent, RichText } = await import('@atproto/api');
-  
-  const agent = new AtpAgent({
-    service: 'https://bsky.social'
-  });
+  const { Client, ok } = await import('@atcute/client');
+  const { PasswordSession } = await import('@atcute/password-session');
 
   try {
-    await agent.login({
+    const session = await PasswordSession.login({
+      service: process.env.BLUESKY_SERVICE || 'https://bsky.social',
       identifier: process.env.BLUESKY_HANDLE,
       password: process.env.BLUESKY_PASSWORD,
     });
+    const rpc = new Client({ handler: session });
 
-    // Use RichText for proper facet detection (links, mentions, hashtags)
-    const rt = new RichText({ text: content });
-    await rt.detectFacets(agent);
-    
+    // Facet detection for links, mentions, hashtags (mentions resolved to DIDs)
+    const facets = await detectAndResolveFacets(content, async (handle) => {
+      const data = await ok(rpc.get('com.atproto.identity.resolveHandle', { params: { handle } }));
+      return data.did;
+    });
+
     const postData = {
-      text: rt.text,
-      facets: rt.facets,
+      $type: 'app.bsky.feed.post',
+      text: content,
+      facets,
       createdAt: new Date().toISOString(),
     };
 
@@ -221,13 +227,19 @@ async function postToBluesky(content) {
     
     if (urls && urls.length > 0) {
       // Use the first URL for embed card (Bluesky supports one embed per post)
-      const embed = await createBlueskyEmbed(agent, urls[0]);
+      const embed = await createBlueskyEmbed(rpc, urls[0]);
       if (embed) {
         postData.embed = embed;
       }
     }
 
-    const result = await agent.post(postData);
+    const result = await ok(rpc.post('com.atproto.repo.createRecord', {
+      input: {
+        repo: session.session.did,
+        collection: 'app.bsky.feed.post',
+        record: postData,
+      },
+    }));
     
     console.log('✅ Posted to Bluesky:', result.uri);
     return result;
