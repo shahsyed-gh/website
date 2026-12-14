@@ -61,7 +61,7 @@ const BlogPost = () => {
             <span key={tag} className="bg-muted text-muted-foreground text-xs px-2 py-1 rounded border border-border">{tag}</span>
           ))}
         </div>
-        <article className="prose prose-lg max-w-none dark:prose-invert">
+        <article className="prose prose-lg max-w-none break-words dark:prose-invert">
           <ReactMarkdown 
             rehypePlugins={[rehypeRaw]}
             components={{
